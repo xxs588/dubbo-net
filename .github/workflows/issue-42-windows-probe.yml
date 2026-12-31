@@ -54,16 +54,17 @@ jobs:
             try { Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:2379/v3/kv/range' -ContentType 'application/json' -Body $body | Out-Null; break }
             catch { if ($i -eq 29) { Get-Content (Join-Path $env:RUNNER_TEMP 'etcd.err'); throw }; Start-Sleep -Seconds 1 }
           }
-      - name: Run real etcd gateway test on all targets
-        shell: pwsh
-        env:
-          ETCD_ENDPOINT: http://127.0.0.1:2379
-        run: |
-          & ./experiments/EtcdGatewayFrameworkProbe/dubbonet-42-net48-test/bin/Debug/net48/Net48Probe.exe
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          foreach ($framework in @('net6.0', 'net8.0', 'net10.0')) {
-            dotnet run --project experiments/EtcdGatewayFrameworkProbe/dubbonet-42-net48-test/Net48Probe.csproj -f $framework --no-build
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          try {
+            $env:ETCD_ENDPOINT = 'http://127.0.0.1:2379'
+            & ./experiments/EtcdGatewayFrameworkProbe/dubbonet-42-net48-test/bin/Debug/net48/Net48Probe.exe
+            if ($LASTEXITCODE -ne 0) { throw "net48 real etcd probe failed: $LASTEXITCODE" }
+            foreach ($framework in @('net6.0', 'net8.0', 'net10.0')) {
+              dotnet run --project experiments/EtcdGatewayFrameworkProbe/dubbonet-42-net48-test/Net48Probe.csproj -f $framework --no-build
+              if ($LASTEXITCODE -ne 0) { throw "$framework real etcd probe failed: $LASTEXITCODE" }
+            }
+          }
+          finally {
+            Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
           }
       - name: Stop etcd
         if: always()
