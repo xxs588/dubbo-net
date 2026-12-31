@@ -7,6 +7,8 @@ using System.Net.Http;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Text.Json;
+using System.Collections.Generic;
 class Program {
  static async Task Main() {
   await Check(false); await Check(true); Console.WriteLine("PASS stream event and cancellation");
@@ -55,8 +57,54 @@ class Program {
    var snapshot=await RangeRevision(client,endpoint,prefix);
    if (snapshot <= revision) throw new Exception("Range revision did not advance");
    Console.WriteLine("PASS real etcd gateway PUT, range, watch PUT/DELETE, revision");
+   await CheckPrefixSnapshotAndWatch(client,endpoint,prefix);
   }
  }
+ static async Task CheckPrefixSnapshotAndWatch(HttpClient c,string endpoint,string prefix) {
+  var first=prefix+"snapshot-a"; var second=prefix+"snapshot-b"; var later=prefix+"after-snapshot";
+  var outside=prefix.TrimEnd('/')+"-outside";
+  await Put(c,endpoint,first,"first"); await Put(c,endpoint,second,"second"); await Put(c,endpoint,outside,"outside");
+  var body="{\"key\":\""+B64(prefix)+"\",\"range_end\":\""+PrefixEnd(prefix)+"\"}";
+  long revision;
+  using(var response=await c.PostAsync(endpoint+"/v3/kv/range",new StringContent(body,Encoding.UTF8,"application/json"))) {
+   response.EnsureSuccessStatusCode();
+   using(var json=JsonDocument.Parse(await response.Content.ReadAsStringAsync())) {
+    revision=long.Parse(json.RootElement.GetProperty("header").GetProperty("revision").GetString());
+    var values=new Dictionary<string,string>();
+    foreach(var kv in json.RootElement.GetProperty("kvs").EnumerateArray())
+     values.Add(FromB64(kv.GetProperty("key").GetString()),FromB64(kv.GetProperty("value").GetString()));
+    if (!values.TryGetValue(first,out var a) || a!="first" || !values.TryGetValue(second,out var b) || b!="second" || values.ContainsKey(outside) || values.ContainsKey(later))
+     throw new Exception("prefix snapshot contents were incorrect");
+   }
+  }
+  // This write occurs in the gap between the snapshot and starting the watch.
+  await Put(c,endpoint,later,"gap-write");
+  body="{\"create_request\":{\"key\":\""+B64(prefix)+"\",\"range_end\":\""+PrefixEnd(prefix)+"\",\"start_revision\":"+(revision+1)+"}}";
+  using(var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(20))) using(var request=new HttpRequestMessage(HttpMethod.Post,endpoint+"/v3/watch")) {
+   request.Content=new StringContent(body,Encoding.UTF8,"application/json");
+   using(var response=await c.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,timeout.Token)) using(timeout.Token.Register(()=>response.Dispose())) {
+    response.EnsureSuccessStatusCode();
+    using(var stream=await response.Content.ReadAsStreamAsync()) using(var reader=new StreamReader(stream)) {
+     for(var i=0;i<20;i++) {
+      var line=await ReadLineBounded(reader,"prefix event"); if(line==null) break;
+      using(var json=JsonDocument.Parse(line)) {
+       var result=json.RootElement.GetProperty("result");
+       if (!result.TryGetProperty("events",out var events)) continue;
+       foreach(var evt in events.EnumerateArray()) {
+        var kv=evt.GetProperty("kv");
+        if (FromB64(kv.GetProperty("key").GetString())==later && FromB64(kv.GetProperty("value").GetString())=="gap-write" && (!evt.TryGetProperty("type",out var kind) || kind.GetString()=="PUT")) {
+         Console.WriteLine("PASS real etcd prefix snapshot and revision gap watch"); return;
+        }
+       }
+      }
+     }
+     throw new Exception("prefix watch missed write between snapshot and subscription");
+    }
+   }
+  }
+ }
+ static string FromB64(string value) {return Encoding.UTF8.GetString(Convert.FromBase64String(value));}
+ static string PrefixEnd(string prefix) {var bytes=Encoding.UTF8.GetBytes(prefix); for(var i=bytes.Length-1;i>=0;i--) if(bytes[i]<255) {bytes[i]++; Array.Resize(ref bytes,i+1); return Convert.ToBase64String(bytes);} return Convert.ToBase64String(new byte[]{0});}
  static async Task Put(HttpClient c,string endpoint,string key,string value) {
   var body="{\"key\":\""+B64(key)+"\",\"value\":\""+B64(value)+"\"}";
   using(var r=await c.PostAsync(endpoint+"/v3/kv/put",new StringContent(body,Encoding.UTF8,"application/json"))) {r.EnsureSuccessStatusCode();}
@@ -87,8 +135,8 @@ class Program {
   }
   }
  }
- static async Task<string> ReadLineBounded(StreamReader reader,string phase) {var read=reader.ReadLineAsync(); if(await Task.WhenAny(read,Task.Delay(10000)) != read) throw new TimeoutException("real etcd watch timed out waiting for "+phase); return await read;}
  }
+ static async Task<string> ReadLineBounded(StreamReader reader,string phase) {var read=reader.ReadLineAsync(); if(await Task.WhenAny(read,Task.Delay(10000)) != read) throw new TimeoutException("real etcd watch timed out waiting for "+phase); return await read;}
  static string B64(string value) {return Convert.ToBase64String(Encoding.UTF8.GetBytes(value));}
  static long Revision(string json) {var m=Regex.Match(json, "revision[^0-9]*(\\d+)"); if(!m.Success) throw new Exception("missing revision: "+json); return long.Parse(m.Groups[1].Value);}
 }
