@@ -72,18 +72,21 @@ class Program {
  }
  static async Task WatchEvent(HttpClient c,string endpoint,string key,long start,Func<Task> action,string type) {
   var body="{\"create_request\":{\"key\":\""+B64(key)+"\",\"start_revision\":"+start+"}}";
-  using(var request=new HttpRequestMessage(HttpMethod.Post,endpoint+"/v3/watch")) {
+  using(var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(20))) using(var request=new HttpRequestMessage(HttpMethod.Post,endpoint+"/v3/watch")) {
    request.Content=new StringContent(body,Encoding.UTF8,"application/json");
-   using(var response=await c.SendAsync(request,HttpCompletionOption.ResponseHeadersRead)) {
+   using(var response=await c.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,timeout.Token)) {
+   using(var registration=timeout.Token.Register(()=>response.Dispose())) {
    response.EnsureSuccessStatusCode();
    using(var stream=await response.Content.ReadAsStreamAsync()) using(var reader=new StreamReader(stream)) {
-    var created=await reader.ReadLineAsync(); if (created==null || !created.Contains("created")) throw new Exception("watch was not created: "+created);
+    var created=await ReadLineBounded(reader,"created"); Console.WriteLine("REAL WATCH CREATED: "+created); if (!created.Contains("created")) throw new Exception("watch was not created: "+created);
     await action();
-    for (var i=0;i<20;i++) {var line=await reader.ReadLineAsync(); if(line==null) break; if(line.Contains("events") && line.Contains(type)) return;}
+    for (var i=0;i<20;i++) {var line=await ReadLineBounded(reader,"event"); Console.WriteLine("REAL WATCH LINE: "+line); if(line==null) break; if(line.Contains("events") && line.Contains(type)) return;}
     throw new Exception("missing real etcd "+type+" event");
    }
   }
+  }
  }
+ static async Task<string> ReadLineBounded(StreamReader reader,string phase) {var read=reader.ReadLineAsync(); if(await Task.WhenAny(read,Task.Delay(10000)) != read) throw new TimeoutException("real etcd watch timed out waiting for "+phase); return await read;}
  }
  static string B64(string value) {return Convert.ToBase64String(Encoding.UTF8.GetBytes(value));}
  static long Revision(string json) {var m=Regex.Match(json, "revision[^0-9]*(\\d+)"); if(!m.Success) throw new Exception("missing revision: "+json); return long.Parse(m.Groups[1].Value);}
