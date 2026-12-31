@@ -5,7 +5,9 @@ using System.Threading;
 using System.Threading.Tasks;
 public sealed class GatewayProbe : IDisposable
 {
-    private readonly HttpClient _client = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
+    // The discovery client must reach the configured endpoint directly. This
+    // also keeps loopback gateway tests independent of machine proxy settings.
+    private readonly HttpClient _client = new HttpClient(new HttpClientHandler { UseProxy = false }) { Timeout = Timeout.InfiniteTimeSpan };
     public async Task<string> SecondLineAsync(Uri uri, string body, Action ready, CancellationToken token)
     {
         using (var request = new HttpRequestMessage(HttpMethod.Post, uri))
