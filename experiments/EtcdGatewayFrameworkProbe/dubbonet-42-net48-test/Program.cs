@@ -19,7 +19,7 @@ class Program {
     string response="HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\nConnection: keep-alive\r\n\r\n" + Chunk("{\"result\":{\"created\":true}}\n");
     byte[] first=Encoding.UTF8.GetBytes(response); await stream.WriteAsync(first,0,first.Length); await stream.FlushAsync();
     if(cancel) await release.Task;
-    else {byte[] data=Encoding.UTF8.GetBytes(Chunk("{\"result\":{\"events\":[{}]}}\n")+"0\r\n\r\n"); await stream.WriteAsync(data,0,data.Length);await stream.FlushAsync();}
+    else {byte[] data=Encoding.UTF8.GetBytes(Chunk("{\"result\":{\"events\":[{}]}}\n")+"0\r\n\r\n"); await stream.WriteAsync(data,0,data.Length);await stream.FlushAsync(); await Task.Delay(100);}
    }
   });
   try {
