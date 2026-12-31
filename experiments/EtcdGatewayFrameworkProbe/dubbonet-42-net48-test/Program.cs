@@ -81,7 +81,7 @@ class Program {
    using(var stream=await response.Content.ReadAsStreamAsync()) using(var reader=new StreamReader(stream)) {
     var created=await ReadLineBounded(reader,"created"); Console.WriteLine("REAL WATCH CREATED: "+created); if (!created.Contains("created")) throw new Exception("watch was not created: "+created);
     await action();
-    for (var i=0;i<20;i++) {var line=await ReadLineBounded(reader,"event"); Console.WriteLine("REAL WATCH LINE: "+line); if(line==null) break; if(line.Contains("events") && line.Contains(type)) return;}
+    for (var i=0;i<20;i++) {var line=await ReadLineBounded(reader,"event"); Console.WriteLine("REAL WATCH LINE: "+line); if(line==null) break; if(line.Contains("\"events\"") && (type=="PUT" ? !line.Contains("\"type\":\"DELETE\"") : line.Contains("\"type\":\"DELETE\""))) return;}
     throw new Exception("missing real etcd "+type+" event");
    }
   }
