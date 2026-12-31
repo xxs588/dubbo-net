@@ -49,7 +49,8 @@ class Program {
    await Put(client,endpoint,key,"dubbo://127.0.0.1:20880/Echo");
    var revision=await RangeRevision(client,endpoint,key);
    await WatchEvent(client,endpoint, key, revision+1, async ()=>await Put(client,endpoint,key,"tri://127.0.0.1:50051/Echo"), "PUT");
-   await WatchEvent(client,endpoint, key, 0, async ()=>await Delete(client,endpoint,key), "DELETE");
+   var current=await RangeRevision(client,endpoint,key);
+   await WatchEvent(client,endpoint, key, current+1, async ()=>await Delete(client,endpoint,key), "DELETE");
    await Put(client,endpoint,second,"dubbo://127.0.0.1:20881/Echo");
    var snapshot=await RangeRevision(client,endpoint,prefix);
    if (snapshot <= revision) throw new Exception("Range revision did not advance");
