@@ -23,7 +23,6 @@ using org.apache.zookeeper;
 using org.apache.zookeeper.data;
 using System;
 using System.Collections.Generic;
-using System.Net;
 using System.Threading.Tasks;
 
 namespace DubboNet.Registry
@@ -466,30 +465,8 @@ namespace DubboNet.Registry
                 List<DubboServiceEndPointInfo> endPoints = new List<DubboServiceEndPointInfo>();
                 foreach (string child in children)
                 {
-                    if (!child.StartsWith("dubbo%3A%2F%2F", StringComparison.Ordinal)
-                        && !child.StartsWith("tri%3A%2F%2F", StringComparison.Ordinal))
-                    {
-                        MyLogger.LogWarning($"[GetSeviceProviderEndPoints] childrenResult.Children formate error {child}");
-                        continue;
-                    }
-
-                    string providerUrl = System.Web.HttpUtility.UrlDecode(child, System.Text.Encoding.UTF8);
-                    if (!Uri.TryCreate(providerUrl, UriKind.Absolute, out Uri endpointUri))
-                    {
-                        MyLogger.LogWarning($"[GetSeviceProviderEndPoints] Uri.TryCreate error {child}");
-                        continue;
-                    }
-                    if (!IPAddress.TryParse(endpointUri.Host, out _))
-                    {
-                        MyLogger.LogWarning($"[GetSeviceProviderEndPoints] IPAddress.TryParse error {child}");
-                        continue;
-                    }
-                    if (endpointUri.Port <= 0)
-                    {
-                        MyLogger.LogWarning($"[GetSeviceProviderEndPoints] Invalid provider port {child}");
-                        continue;
-                    }
-                    endPoints.Add(DubboServiceEndPointInfo.GetDubboServiceEndPointInfo(endpointUri));
+                    if (ProviderUrlParser.TryParse(child, out DubboServiceEndPointInfo endpoint))
+                        endPoints.Add(endpoint);
                 }
 
                 return new ProviderRegistrySnapshot(
