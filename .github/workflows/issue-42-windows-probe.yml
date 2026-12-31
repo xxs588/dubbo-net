@@ -27,6 +27,7 @@ jobs:
           foreach ($framework in @('net6.0', 'net8.0', 'net10.0')) {
             dotnet run --project experiments/EtcdGatewayFrameworkProbe/dubbonet-42-net48-test/Net48Probe.csproj -f $framework --no-build
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
       - name: Start etcd 3.5.17 with gRPC gateway
         shell: pwsh
         run: |
@@ -69,4 +70,3 @@ jobs:
         shell: pwsh
         run: |
           if ($env:ETCD_PID) { Stop-Process -Id ([int]$env:ETCD_PID) -Force -ErrorAction SilentlyContinue }
-          }
