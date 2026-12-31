@@ -10,11 +10,21 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: 8.0.x
-      - name: Build .NET Framework 4.8 probe
-        run: dotnet build experiments/EtcdGatewayFrameworkProbe/dubbonet-42-net48-test/Net48Probe.csproj -f net48
+          dotnet-version: |
+            6.0.x
+            8.0.x
+            10.0.x
+      - name: Build all probe targets
+        run: dotnet build experiments/EtcdGatewayFrameworkProbe/dubbonet-42-net48-test/Net48Probe.csproj
       - name: Run on .NET Framework 4.8
         shell: pwsh
         run: |
           & ./experiments/EtcdGatewayFrameworkProbe/dubbonet-42-net48-test/bin/Debug/net48/Net48Probe.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run on .NET 6, 8 and 10
+        shell: pwsh
+        run: |
+          foreach ($framework in @('net6.0', 'net8.0', 'net10.0')) {
+            dotnet run --project experiments/EtcdGatewayFrameworkProbe/dubbonet-42-net48-test/Net48Probe.csproj -f $framework --no-build
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
