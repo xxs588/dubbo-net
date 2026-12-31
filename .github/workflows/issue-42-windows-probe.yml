@@ -49,7 +49,7 @@ jobs:
             '--enable-grpc-gateway=true')
           $proc = Start-Process -FilePath $etcd.FullName -ArgumentList $args -PassThru -RedirectStandardOutput (Join-Path $env:RUNNER_TEMP 'etcd.out') -RedirectStandardError (Join-Path $env:RUNNER_TEMP 'etcd.err')
           "ETCD_PID=$($proc.Id)" | Out-File -FilePath $env:GITHUB_ENV -Append
-          $body = '{"key":""}'
+          $body = '{"key":"YQ=="}'
           for ($i = 0; $i -lt 30; $i++) {
             try { Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:2379/v3/kv/range' -ContentType 'application/json' -Body $body | Out-Null; break }
             catch { if ($i -eq 29) { Get-Content (Join-Path $env:RUNNER_TEMP 'etcd.err'); throw }; Start-Sleep -Seconds 1 }
