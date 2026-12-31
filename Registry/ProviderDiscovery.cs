@@ -116,14 +116,17 @@ namespace DubboNet.Registry
         internal static ProviderDiscovery ForAdapter(
             IProviderRegistryAdapter adapter,
             Func<string, Task> onRegistryChanged,
-            ProviderRegistryRetryPolicy retryPolicy = null) =>
-            new ProviderDiscovery(adapter, onRegistryChanged, retryPolicy);
+            ProviderRegistryRetryPolicy retryPolicy = null,
+            Action<string> onLookupCompleted = null) =>
+            new ProviderDiscovery(adapter, onRegistryChanged, retryPolicy, onLookupCompleted);
 
         private ProviderDiscovery(
             IProviderRegistryAdapter adapter,
             Func<string, Task> onRegistryChanged,
-            ProviderRegistryRetryPolicy retryPolicy)
+            ProviderRegistryRetryPolicy retryPolicy,
+            Action<string> onLookupCompleted = null)
         {
+            _onLookupCompleted = onLookupCompleted;
             _adapter = adapter ?? throw new ArgumentNullException(nameof(adapter));
             _onChanged = OnRegistryChangedAsync;
             _registryChanged = onRegistryChanged;
