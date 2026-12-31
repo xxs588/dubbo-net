@@ -1,0 +1,20 @@
+name: Issue 42 Windows gateway probe
+on:
+  push:
+    branches: [codex/issue-42-windows-probe]
+  workflow_dispatch:
+jobs:
+  probe:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Build .NET Framework 4.8 probe
+        run: dotnet build experiments/EtcdGatewayFrameworkProbe/dubbonet-42-net48-test/Net48Probe.csproj -f net48
+      - name: Run on .NET Framework 4.8
+        shell: pwsh
+        run: |
+          & ./experiments/EtcdGatewayFrameworkProbe/dubbonet-42-net48-test/bin/Debug/net48/Net48Probe.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
