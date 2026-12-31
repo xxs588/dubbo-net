@@ -16,10 +16,10 @@ class Program {
    using(var sock=await listener.AcceptTcpClientAsync()) using(var stream=sock.GetStream()) {
     var buf=new byte[8192]; var request="";
     while(!request.Contains("\r\n\r\n")) { int n=await stream.ReadAsync(buf,0,buf.Length); if(n==0) throw new Exception("client closed before headers"); request+=Encoding.ASCII.GetString(buf,0,n); }
-    string response="HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{\"result\":{\"created\":true}}\n";
+    string response="HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\nConnection: keep-alive\r\n\r\n" + Chunk("{\"result\":{\"created\":true}}\n");
     byte[] first=Encoding.UTF8.GetBytes(response); await stream.WriteAsync(first,0,first.Length); await stream.FlushAsync();
     if(cancel) await release.Task;
-    else {byte[] data=Encoding.UTF8.GetBytes("{\"result\":{\"events\":[{}]}}\n"); await stream.WriteAsync(data,0,data.Length);await stream.FlushAsync();}
+    else {byte[] data=Encoding.UTF8.GetBytes(Chunk("{\"result\":{\"events\":[{}]}}\n")); await stream.WriteAsync(data,0,data.Length);await stream.FlushAsync();}
    }
   });
   try {
@@ -35,4 +35,5 @@ class Program {
  }
  static async Task<T> Bounded<T>(Task<T> task) {if(await Task.WhenAny(task,Task.Delay(5000)) != task) throw new TimeoutException();return await task;}
  static async Task Bounded(Task task) {if(await Task.WhenAny(task,Task.Delay(5000)) != task) throw new TimeoutException();await task;}
+ static string Chunk(string value) {var bytes=Encoding.UTF8.GetBytes(value);return bytes.Length.ToString("X")+"\r\n"+value+"\r\n";}
 }
