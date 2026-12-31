@@ -27,4 +27,46 @@ jobs:
           foreach ($framework in @('net6.0', 'net8.0', 'net10.0')) {
             dotnet run --project experiments/EtcdGatewayFrameworkProbe/dubbonet-42-net48-test/Net48Probe.csproj -f $framework --no-build
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Start etcd 3.5.17 with gRPC gateway
+        shell: pwsh
+        run: |
+          $version = 'v3.5.17'
+          $archive = Join-Path $env:RUNNER_TEMP "etcd-$version.zip"
+          $url = "https://github.com/etcd-io/etcd/releases/download/$version/etcd-$version-windows-amd64.zip"
+          Invoke-WebRequest -Uri $url -OutFile $archive
+          $extract = Join-Path $env:RUNNER_TEMP "etcd-$version"
+          Expand-Archive -Path $archive -DestinationPath $extract -Force
+          $etcd = Get-ChildItem -Path $extract -Filter etcd.exe -Recurse | Select-Object -First 1
+          $data = Join-Path $env:RUNNER_TEMP 'etcd-data'
+          $args = @('--name', 'default', '--data-dir', $data,
+            '--listen-client-urls', 'http://127.0.0.1:2379',
+            '--advertise-client-urls', 'http://127.0.0.1:2379',
+            '--listen-peer-urls', 'http://127.0.0.1:2380',
+            '--initial-advertise-peer-urls', 'http://127.0.0.1:2380',
+            '--initial-cluster', 'default=http://127.0.0.1:2380',
+            '--initial-cluster-token', 'issue-42-test', '--initial-cluster-state', 'new',
+            '--enable-grpc-gateway=true')
+          $proc = Start-Process -FilePath $etcd.FullName -ArgumentList $args -PassThru -RedirectStandardOutput (Join-Path $env:RUNNER_TEMP 'etcd.out') -RedirectStandardError (Join-Path $env:RUNNER_TEMP 'etcd.err')
+          "ETCD_PID=$($proc.Id)" | Out-File -FilePath $env:GITHUB_ENV -Append
+          $body = '{"key":""}'
+          for ($i = 0; $i -lt 30; $i++) {
+            try { Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:2379/v3/kv/range' -ContentType 'application/json' -Body $body | Out-Null; break }
+            catch { if ($i -eq 29) { Get-Content (Join-Path $env:RUNNER_TEMP 'etcd.err'); throw }; Start-Sleep -Seconds 1 }
+          }
+      - name: Run real etcd gateway test on all targets
+        shell: pwsh
+        env:
+          ETCD_ENDPOINT: http://127.0.0.1:2379
+        run: |
+          & ./experiments/EtcdGatewayFrameworkProbe/dubbonet-42-net48-test/bin/Debug/net48/Net48Probe.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($framework in @('net6.0', 'net8.0', 'net10.0')) {
+            dotnet run --project experiments/EtcdGatewayFrameworkProbe/dubbonet-42-net48-test/Net48Probe.csproj -f $framework --no-build
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - name: Stop etcd
+        if: always()
+        shell: pwsh
+        run: |
+          if ($env:ETCD_PID) { Stop-Process -Id ([int]$env:ETCD_PID) -Force -ErrorAction SilentlyContinue }
           }

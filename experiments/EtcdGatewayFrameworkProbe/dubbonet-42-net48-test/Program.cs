@@ -2,11 +2,15 @@ using System;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using System.Text.RegularExpressions;
+using System.Net.Http;
+using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 class Program {
  static async Task Main() {
   await Check(false); await Check(true); Console.WriteLine("PASS stream event and cancellation");
+  if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("ETCD_ENDPOINT"))) await CheckRealEtcd();
  }
  static async Task Check(bool cancel) {
   var listener=new TcpListener(IPAddress.Loopback,0); listener.Start();
@@ -36,4 +40,51 @@ class Program {
  static async Task<T> Bounded<T>(Task<T> task) {if(await Task.WhenAny(task,Task.Delay(5000)) != task) throw new TimeoutException();return await task;}
  static async Task Bounded(Task task) {if(await Task.WhenAny(task,Task.Delay(5000)) != task) throw new TimeoutException();await task;}
  static string Chunk(string value) {var bytes=Encoding.UTF8.GetBytes(value);return bytes.Length.ToString("X")+"\r\n"+value+"\r\n";}
+
+ static async Task CheckRealEtcd() {
+  var endpoint=Environment.GetEnvironmentVariable("ETCD_ENDPOINT").TrimEnd('/');
+  using(var client=new HttpClient(new HttpClientHandler { UseProxy=false }) { Timeout=Timeout.InfiniteTimeSpan }) {
+   var prefix="/dubbonet-42/"+Guid.NewGuid().ToString("N")+"/";
+   var key=prefix+"provider-a"; var second=prefix+"provider-b";
+   await Put(client,endpoint,key,"dubbo://127.0.0.1:20880/Echo");
+   var revision=await RangeRevision(client,endpoint,key);
+   await WatchEvent(client,endpoint, key, revision+1, async ()=>await Put(client,endpoint,key,"tri://127.0.0.1:50051/Echo"), "PUT");
+   await WatchEvent(client,endpoint, key, 0, async ()=>await Delete(client,endpoint,key), "DELETE");
+   await Put(client,endpoint,second,"dubbo://127.0.0.1:20881/Echo");
+   var snapshot=await RangeRevision(client,endpoint,prefix);
+   if (snapshot <= revision) throw new Exception("Range revision did not advance");
+   Console.WriteLine("PASS real etcd gateway PUT, range, watch PUT/DELETE, revision");
+  }
+ }
+ static async Task Put(HttpClient c,string endpoint,string key,string value) {
+  var body="{\"key\":\""+B64(key)+"\",\"value\":\""+B64(value)+"\"}";
+  using(var r=await c.PostAsync(endpoint+"/v3/kv/put",new StringContent(body,Encoding.UTF8,"application/json"))) {r.EnsureSuccessStatusCode();}
+ }
+ static async Task Delete(HttpClient c,string endpoint,string key) {
+  var body="{\"key\":\""+B64(key)+"\"}";
+  using(var r=await c.PostAsync(endpoint+"/v3/kv/deleterange",new StringContent(body,Encoding.UTF8,"application/json"))) {r.EnsureSuccessStatusCode();}
+ }
+ static async Task<long> RangeRevision(HttpClient c,string endpoint,string key) {
+  var body="{\"key\":\""+B64(key)+"\"}";
+  using(var r=await c.PostAsync(endpoint+"/v3/kv/range",new StringContent(body,Encoding.UTF8,"application/json"))) {
+   r.EnsureSuccessStatusCode(); return Revision(await r.Content.ReadAsStringAsync());
+  }
+ }
+ static async Task WatchEvent(HttpClient c,string endpoint,string key,long start,Func<Task> action,string type) {
+  var body="{\"create_request\":{\"key\":\""+B64(key)+"\",\"start_revision\":"+start+"}}";
+  using(var request=new HttpRequestMessage(HttpMethod.Post,endpoint+"/v3/watch")) {
+   request.Content=new StringContent(body,Encoding.UTF8,"application/json");
+   using(var response=await c.SendAsync(request,HttpCompletionOption.ResponseHeadersRead)) {
+   response.EnsureSuccessStatusCode();
+   using(var stream=await response.Content.ReadAsStreamAsync()) using(var reader=new StreamReader(stream)) {
+    var created=await reader.ReadLineAsync(); if (created==null || !created.Contains("created")) throw new Exception("watch was not created: "+created);
+    await action();
+    for (var i=0;i<20;i++) {var line=await reader.ReadLineAsync(); if(line==null) break; if(line.Contains("events") && line.Contains(type)) return;}
+    throw new Exception("missing real etcd "+type+" event");
+   }
+  }
+ }
+ }
+ static string B64(string value) {return Convert.ToBase64String(Encoding.UTF8.GetBytes(value));}
+ static long Revision(string json) {var m=Regex.Match(json, "revision[^0-9]*(\\d+)"); if(!m.Success) throw new Exception("missing revision: "+json); return long.Parse(m.Groups[1].Value);}
 }
