@@ -95,16 +95,32 @@ namespace DubboNet.Registry
 
         private void StartWatch(string serviceName, string rangeBody, long revision, Func<ProviderRegistryChange, Task> onChanged)
         {
-            CancellationTokenSource previous;
-            var current = new CancellationTokenSource();
+            CancellationTokenSource current;
             lock (_sync)
             {
-                if (_disposed) { current.Dispose(); throw new ObjectDisposedException(nameof(EtcdProviderRegistry)); }
-                _watches.TryGetValue(serviceName, out previous);
+                if (_disposed) throw new ObjectDisposedException(nameof(EtcdProviderRegistry));
+                if (_watches.TryGetValue(serviceName, out CancellationTokenSource active))
+                {
+                    if (!active.IsCancellationRequested)
+                        return;
+                    _watches.Remove(serviceName);
+                }
+                current = new CancellationTokenSource();
                 _watches[serviceName] = current;
             }
-            previous?.Cancel();
             _ = WatchAsync(serviceName, rangeBody, revision, onChanged, current);
+        }
+
+        private bool RetireWatch(string serviceName, CancellationTokenSource lifetime)
+        {
+            lock (_sync)
+            {
+                if (!_watches.TryGetValue(serviceName, out CancellationTokenSource active)
+                    || !ReferenceEquals(active, lifetime))
+                    return false;
+                _watches.Remove(serviceName);
+                return !_disposed && !lifetime.IsCancellationRequested;
+            }
         }
 
         private async Task WatchAsync(string serviceName, string rangeBody, long revision, Func<ProviderRegistryChange, Task> onChanged, CancellationTokenSource lifetime)
@@ -135,6 +151,7 @@ namespace DubboNet.Registry
                                     if (result.TryGetProperty("canceled", out JsonElement canceled) && canceled.ValueKind == JsonValueKind.True) break;
                                     if (result.TryGetProperty("events", out JsonElement events) && events.GetArrayLength() > 0)
                                     {
+                                        RetireWatch(serviceName, lifetime);
                                         await onChanged(new ProviderRegistryChange(serviceName)).ConfigureAwait(false);
                                         return;
                                     }
@@ -150,16 +167,15 @@ namespace DubboNet.Registry
             }
             finally
             {
-                bool recover;
-                lock (_sync) recover = !_disposed && !lifetime.IsCancellationRequested && _watches.TryGetValue(serviceName, out var active) && ReferenceEquals(active, lifetime);
+                bool recover = RetireWatch(serviceName, lifetime);
                 while (recover)
                 {
-                    // Retry invalidation until a successful snapshot replaces this watch.
+                    // Retry invalidation until a successful snapshot installs a new watch.
                     try { await Task.Delay(1000, lifetime.Token).ConfigureAwait(false); await onChanged(new ProviderRegistryChange(serviceName)).ConfigureAwait(false); }
                     catch (Exception error) { if (!lifetime.IsCancellationRequested) MyLogger.LogWarning($"[EtcdProviderWatch] refresh failed: {error.Message}"); }
                     lock (_sync) recover = !_disposed && !lifetime.IsCancellationRequested && _watches.TryGetValue(serviceName, out var active) && ReferenceEquals(active, lifetime);
                 }
-
+                lifetime.Dispose();
             }
         }
 

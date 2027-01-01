@@ -69,6 +69,33 @@ public class EtcdProviderRegistryTest
         await changed.Task.WaitAsync(TimeSpan.FromSeconds(3));
     }
 
+    [Fact]
+    public async Task ReusesAnActiveWatchForSubsequentSnapshots()
+    {
+        int watchRequests = 0;
+        var watchStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var handler = new Handler(request =>
+        {
+            if (request.RequestUri!.AbsolutePath == "/v3/kv/range")
+                return Task.FromResult(Response(HttpStatusCode.OK, "{\"header\":{\"revision\":\"7\"}}"));
+
+            Interlocked.Increment(ref watchRequests);
+            watchStarted.TrySetResult(true);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StreamContent(new BlockingStream())
+            });
+        });
+        using var registry = new EtcdProviderRegistry(new Uri("http://localhost:2379"), "/dubbo", handler);
+
+        await registry.GetSnapshotAsync("demo.Service", _ => Task.CompletedTask);
+        await watchStarted.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        await registry.GetSnapshotAsync("demo.Service", _ => Task.CompletedTask);
+        await Task.Delay(100);
+
+        Assert.Equal(1, watchRequests);
+    }
+
     [Theory]
     [InlineData(HttpStatusCode.Forbidden, (int)ProviderRegistrySnapshotState.PermissionDenied)]
     [InlineData(HttpStatusCode.NotFound, (int)ProviderRegistrySnapshotState.InvalidRequest)]
@@ -168,6 +195,33 @@ public class EtcdProviderRegistryTest
     }
 
     private static HttpResponseMessage Response(HttpStatusCode status, string body) => new(status) { Content = new StringContent(body) };
+
+    private sealed class BlockingStream : Stream
+    {
+        private readonly TaskCompletionSource<bool> _closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => 0;
+        public override long Position { get; set; }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => 0;
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            await _closed.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+            return 0;
+        }
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) _closed.TrySetResult(true);
+            base.Dispose(disposing);
+        }
+    }
+
     private sealed class Handler : HttpMessageHandler
     {
         private readonly Func<HttpRequestMessage, Task<HttpResponseMessage>> _send;
