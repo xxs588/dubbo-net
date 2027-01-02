@@ -106,6 +106,19 @@ jobs:
       - name: Wait for Provider and metadata publication
         run: Tests/EndToEndTestEnvironment/wait-for-environment.sh "$E2E_LOG_DIR"
 
+      - name: Test Java Provider discovery through etcd
+        env:
+          DUBBONET_ETCD_E2E_GATEWAY: http://127.0.0.1:2379
+          DUBBONET_ETCD_E2E_PROVIDER_JAR: ${{ github.workspace }}/Tests/EndToEndTestEnvironment/JavaProviders/provider-3.3.6/target/dubbonet-example-3.3.6-1.0.0-SNAPSHOT.jar
+        run: >-
+          dotnet test Tests/DubboNetEndToEndTests/DubboNetEndToEndTests.csproj
+          --configuration Release --framework net10.0 --no-restore
+          -p:GeneratePackageOnBuild=false
+          --filter FullyQualifiedName~EtcdJavaProviderEndToEndTests
+          --logger "trx;LogFilePrefix=etcd-java-end-to-end"
+          --results-directory "$E2E_LOG_DIR/test-results"
+          2>&1 | tee "$E2E_LOG_DIR/etcd-java-end-to-end.log"
+
       # Keep these hosts sequential: the Java fixtures include stateful updates.
       - name: Test every provider method on .NET 10 (native DLL)
         env:

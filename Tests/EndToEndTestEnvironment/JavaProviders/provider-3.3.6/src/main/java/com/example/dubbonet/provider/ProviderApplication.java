@@ -32,27 +32,37 @@ public final class ProviderApplication {
 
     public static void main(String[] args) {
         DemoConfig config = DemoConfig.load();
+        String etcdAddress = System.getenv("DUBBONET_ETCD_REGISTRY_ADDRESS");
+        boolean etcdTest = etcdAddress != null && !etcdAddress.trim().isEmpty();
+        if (etcdTest) {
+            System.setProperty("dubbo.registry.use-as-metadata-center", "false");
+        }
         configureCompatibilityProperties(config);
 
         ApplicationConfig application = new ApplicationConfig(config.providerApplicationName());
         application.setQosEnable(false);
-        application.setMetadataType("remote");
+        application.setMetadataType(etcdTest ? "local" : "remote");
 
         RegistryConfig zookeeperRegistry = registry(
                 "zookeeper-registry", config.registryAddress(), config);
         RegistryConfig nacosRegistry = registry(
                 "nacos-registry", config.nacosRegistryAddress(), config);
 
-        ProtocolConfig dubboProtocol = new ProtocolConfig("dubbo", config.protocolPort());
+        ProtocolConfig dubboProtocol = new ProtocolConfig("dubbo", etcdTest ? 21880 : config.protocolPort());
         dubboProtocol.setSerialization("hessian2");
-        ProtocolConfig triProtocol = new ProtocolConfig("tri", config.triProtocolPort());
+        ProtocolConfig triProtocol = new ProtocolConfig("tri", etcdTest ? 51051 : config.triProtocolPort());
         List<ProtocolConfig> protocols = Arrays.asList(dubboProtocol, triProtocol);
 
         DubboBootstrap bootstrap = DubboBootstrap.getInstance()
                 .application(application);
+        if (etcdTest) {
+            RegistryConfig etcdRegistry = registry("etcd-registry", etcdAddress, config);
+            etcdRegistry.setUseAsMetadataCenter(false);
+            bootstrap.registry(etcdRegistry);
+        } else {
+            bootstrap.registry(zookeeperRegistry).registry(nacosRegistry);
+        }
         bootstrap
-                .registry(zookeeperRegistry)
-                .registry(nacosRegistry)
                 .protocol(dubboProtocol)
                 .protocol(triProtocol)
                 .service(service(com.example.dubbonet.api.UserService.class,

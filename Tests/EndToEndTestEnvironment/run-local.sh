@@ -71,6 +71,12 @@ run_logged readiness-build dotnet build Tests/DubboClientIntegrationTests/DubboC
   --configuration Release --no-restore -p:GeneratePackageOnBuild=false
 "$script_dir/wait-for-environment.sh" "$log_dir"
 
+DUBBONET_ETCD_E2E_GATEWAY=http://127.0.0.1:2379 \
+DUBBONET_ETCD_E2E_PROVIDER_JAR="$script_dir/JavaProviders/provider-3.3.6/target/dubbonet-example-3.3.6-1.0.0-SNAPSHOT.jar" \
+  run_logged etcd-java-end-to-end dotnet test Tests/DubboNetEndToEndTests/DubboNetEndToEndTests.csproj \
+  --configuration Release --framework net10.0 --no-restore -p:GeneratePackageOnBuild=false \
+  --filter FullyQualifiedName~EtcdJavaProviderEndToEndTests
+
 export DUBBONET_E2E_ENABLED=true
 export DUBBONET_E2E_ZOOKEEPER_ADDRESS=127.0.0.1:2181
 export DUBBONET_E2E_NACOS_ADDRESS=nacos://127.0.0.1:8848

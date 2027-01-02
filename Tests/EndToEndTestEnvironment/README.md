@@ -4,7 +4,7 @@ This directory retains the environment layout validated in the original DubboNet
 `Tests/EndToEndTestEnvironment/JavaProviders`. The independent .NET test project is
 `Tests/DubboNetEndToEndTests`; it is included in `DubboNet.sln`.
 
-ZooKeeper and Nacos run in temporary Docker Compose containers. The four Java Providers
+ZooKeeper, Nacos, and etcd run in temporary Docker Compose containers. The four Java Providers
 are built from the Maven source here and run as short-lived JDK 8 processes on the test host.
 No private JARs, personal server addresses, or registry secrets are needed.
 Java/Maven are test-only tools, not dependencies of the client NuGet package.
@@ -15,8 +15,8 @@ Use a Linux host with Bash, Docker Engine and Compose v2, JDK 8, Maven, the .NET
 GNU coreutils (`timeout`), and iproute2 (`ip`). Normal dependency and public image downloads
 require internet access; no external Dubbo test server is contacted.
 
-The registries use pinned image versions `zookeeper:3.8.4` and
-`nacos/nacos-server:v2.5.4`. Nacos authentication is disabled only for this temporary fixture.
+The registries use pinned image versions `zookeeper:3.8.4`,
+`nacos/nacos-server:v2.5.4`, and `quay.io/coreos/etcd:v3.5.17`. Nacos authentication is disabled only for this temporary fixture.
 Their published ports bind to `127.0.0.1`. Provider ports use a non-loopback IPv4 on the test
 host because Dubbo rejects loopback advertised addresses. Run this environment only on a
 trusted, disposable machine/network; these Java fixture versions and diagnostic ports are
@@ -36,7 +36,8 @@ advertise Docker-only container addresses to host clients.
 
 Dubbo 3.3.6 exposes Java Interface Unary Triple on port `50051` for both HTTP/JSON
 and HTTP/2 Hessian2 wrapper calls.
-The registries require host ports `2181`, `8848`, `9848`, and `9849`.
+The registries require host ports `2181`, `2379`, `8848`, `9848`, and `9849`.
+The etcd Java Provider test also uses host ports `21880` and `51051`.
 Each CI job has its own runner and Compose project. Fixed ports mean local runs must not
 overlap on the same machine or conflict with existing registries/Providers.
 
@@ -70,6 +71,10 @@ The workflow performs all of the following, without silently omitting versions:
   reader, reads a published Java Provider node, and checks the parsed protocol, port,
   interface, version, and group. Offline unit coverage separately simulates a node disappearing
   between `exists` and `getChildren`; the real-registry case does not force that race.
+- The etcd test starts a Java Dubbo 3.3.6 Provider with `dubbo-registry-etcd3` 3.3.1.
+  It checks both registered protocol URLs, invokes the Provider through etcd discovery,
+  observes graceful removal and restart, and waits for lease expiration after a forced exit.
+  It uses a unique etcd root and cleans it up after the test.
 - `DubboClientIntegrationTests` in ZooKeeper and Nacos modes, including metadata reads,
   directory APIs, inference, typed responses, and explicit Native/Triple direct calls.
 - `QueryDemo` in both modes, checking actual fixture values for all ten QueryAsync
@@ -80,6 +85,9 @@ The workflow performs all of the following, without silently omitting versions:
 The separate xUnit project skips network tests unless `DUBBONET_E2E_ENABLED=true`.
 Once enabled, missing registry settings or unavailable services fail the tests rather than
 skipping them. This opt-in behavior keeps ordinary offline unit tests independent.
+The etcd test is enabled separately by `DUBBONET_ETCD_E2E_GATEWAY` and requires
+`DUBBONET_ETCD_E2E_PROVIDER_JAR` and `DUBBONET_PROVIDER_HOST`. The local runner and
+CI configure these values and run it separately on .NET 10.
 
 ## Run locally
 

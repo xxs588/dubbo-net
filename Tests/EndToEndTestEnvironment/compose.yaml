@@ -18,6 +18,12 @@
 name: dubbonet-e2e
 
 services:
+  etcd:
+    image: quay.io/coreos/etcd:v3.5.17
+    command: ["etcd", "--listen-client-urls=http://0.0.0.0:2379", "--advertise-client-urls=http://127.0.0.1:2379"]
+    ports:
+      - "127.0.0.1:2379:2379"
+
   zookeeper:
     image: zookeeper:3.8.4
     environment:
