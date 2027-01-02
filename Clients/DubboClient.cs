@@ -40,7 +40,7 @@ namespace DubboNet.Clients
     /// Dubbo 调用入口，协调元数据、服务发现、节点选择和请求发送。
     /// EN: Entry point that coordinates metadata, discovery, provider selection, and dispatch.
     /// </summary>
-    public class DubboClient:IDisposable
+    public class DubboClient : IDisposable
     {
 
         /// <summary>
@@ -320,7 +320,7 @@ namespace DubboNet.Clients
         /// 当前对 Triple 和 Telnet Provider 生效的最大连接数；原生 Dubbo TCP 执行器不使用此值。
         /// EN: Effective maximum connection count for Triple and Telnet providers; the native Dubbo TCP actuator ignores it.
         /// </summary>
-        public int DubboActuatorSuiteMaxConnections { get;private set; } = 20;
+        public int DubboActuatorSuiteMaxConnections { get; private set; } = 20;
 
         /// <summary>
         /// 当前 Telnet 辅助连接的空闲存活时间（秒）；仅对 Telnet 执行器生效。
@@ -351,7 +351,7 @@ namespace DubboNet.Clients
         /// DubboClient可最大缓存的复用服务数量,0表示无限制（如果当前DubboClient实例会大量请求不同服务，可以扩大该数值）
         /// EN: Effective maximum number of reusable services cached by this client; zero means unlimited.
         /// </summary>
-        public int MaintainServiceNum { get;private set; } = 20;
+        public int MaintainServiceNum { get; private set; } = 20;
 
         private readonly TripleWireMode _tripleWireMode;
         // The hash preflight and provider actuators use one construction-time limit.
@@ -365,7 +365,7 @@ namespace DubboNet.Clients
         /// </summary>
         /// <param name="registryCoonectString">注册中心地址。ZooKeeper 示例：<c>127.0.0.1:2181</c>，多个地址以逗号分隔，认证格式为 <c>[Scheme Auth]</c>；Nacos 示例：<c>nacos://127.0.0.1:8848</c>，以 <c>nacos://</c> 前缀选择 Nacos。EN: Registry address. ZooKeeper example: <c>127.0.0.1:2181</c>; separate multiple addresses with commas and append authentication as <c>[Scheme Auth]</c>. Nacos example: <c>nacos://127.0.0.1:8848</c>; the <c>nacos://</c> prefix selects Nacos.</param>
         /// <exception cref="ArgumentException">连接字符串为空。EN: The connection string is empty.</exception>
-        public DubboClient(string registryCoonectString) : this(registryCoonectString,new DubboClientConf())
+        public DubboClient(string registryCoonectString) : this(registryCoonectString, new DubboClientConf())
         {
         }
 
@@ -376,7 +376,7 @@ namespace DubboNet.Clients
         /// <param name="registryCoonectString">注册中心地址。ZooKeeper 使用 <c>host:2181</c>；Nacos 使用 <c>nacos://host:8848</c>，并可附加 <c>?namespace=...&amp;username=...&amp;password=...</c>。EN: Registry address. Use <c>host:2181</c> for ZooKeeper or <c>nacos://host:8848</c> for Nacos; Nacos also accepts <c>?namespace=...&amp;username=...&amp;password=...</c>.</param>
         /// <param name="dubboClientConf">客户端配置；传入 <see langword="null"/> 时使用默认配置。EN: Client options; defaults are used when <see langword="null"/> is supplied.</param>
         /// <exception cref="ArgumentException">连接字符串为空。EN: The connection string is empty.</exception>
-        public DubboClient(string registryCoonectString , DubboClientConf dubboClientConf)
+        public DubboClient(string registryCoonectString, DubboClientConf dubboClientConf)
         {
             registryCoonectString = registryCoonectString?.Trim();
             if (string.IsNullOrEmpty(registryCoonectString))
@@ -507,7 +507,7 @@ namespace DubboNet.Clients
         /// <param name="registryCoonectString">ZooKeeper 或 Nacos 注册中心地址；Nacos 地址必须以 <c>nacos://</c> 开头。EN: ZooKeeper or Nacos registry address; a Nacos address must start with <c>nacos://</c>.</param>
         /// <param name="funcEndPoint">默认调用入口，例如 <c>ServiceName.FuncName</c> 或 <c>ServiceName#FuncName</c>。EN: Default invocation endpoint, such as <c>ServiceName.FuncName</c> or <c>ServiceName#FuncName</c>.</param>
         /// <exception cref="ArgumentException">连接字符串或调用入口格式无效。EN: The connection string or endpoint format is invalid.</exception>
-        public DubboClient(string registryCoonectString, string funcEndPoint ) : this(registryCoonectString)
+        public DubboClient(string registryCoonectString, string funcEndPoint) : this(registryCoonectString)
         {
             if (funcEndPoint.Contains('#'))
             {
@@ -733,8 +733,10 @@ namespace DubboNet.Clients
                     effectiveInvocation = new DubboInvocation(effectiveInvocation.Service, effectiveInvocation.Method,
                         effectiveInvocation.ParameterTypes, effectiveInvocation.Arguments)
                     {
-                        Version = effectiveInvocation.Version, Group = effectiveInvocation.Group,
-                        Attachments = effectiveInvocation.Attachments, DeadlineTimestamp = deadline
+                        Version = effectiveInvocation.Version,
+                        Group = effectiveInvocation.Group,
+                        Attachments = effectiveInvocation.Attachments,
+                        DeadlineTimestamp = deadline
                     };
                 string routingRequest;
                 if (binaryTriple)
@@ -748,8 +750,11 @@ namespace DubboNet.Clients
                         budget.Token.ThrowIfCancellationRequested();
                         return new DubboRequestResult
                         {
-                            QuerySuccess = false, ServiceElapsed = -1, ServiceElapsedAvailable = false,
-                            RequestElapsed = (int)elapsed.ElapsedMilliseconds, ErrorMeaasge = exception.Message
+                            QuerySuccess = false,
+                            ServiceElapsed = -1,
+                            ServiceElapsedAvailable = false,
+                            RequestElapsed = (int)elapsed.ElapsedMilliseconds,
+                            ErrorMeaasge = exception.Message
                         };
                     }
                 }
@@ -765,7 +770,9 @@ namespace DubboNet.Clients
             {
                 return new DubboRequestResult
                 {
-                    QuerySuccess = false, ServiceElapsed = -1, ServiceElapsedAvailable = false,
+                    QuerySuccess = false,
+                    ServiceElapsed = -1,
+                    ServiceElapsedAvailable = false,
                     RequestElapsed = (int)elapsed.ElapsedMilliseconds,
                     ErrorMeaasge = cancellationToken.IsCancellationRequested
                         ? "Dubbo request canceled by caller."
@@ -1005,8 +1012,12 @@ namespace DubboNet.Clients
                 else if (availableDubboActuatorInfo.ResultType == AvailableDubboActuatorInfo.GetDubboActuatorSuiteResultType.NoAvailableActuator)
                 {
                     if (_tripleWireMode == TripleWireMode.Hessian2Wrapper)
-                        return new DubboRequestResult { QuerySuccess = false, ServiceElapsed = -1,
-                            ErrorMeaasge = $"Binary Triple requires an eligible tri:// provider for {nowServiceName}; no protocol fallback was sent." };
+                        return new DubboRequestResult
+                        {
+                            QuerySuccess = false,
+                            ServiceElapsed = -1,
+                            ErrorMeaasge = $"Binary Triple requires an eligible tri:// provider for {nowServiceName}; no protocol fallback was sent."
+                        };
                     if (requiredProtocol == DubboActuatorProtocolType.NativeDubbo)
                     {
                         return new DubboRequestResult()
@@ -1129,7 +1140,7 @@ namespace DubboNet.Clients
         /// <param name="delayTime">连接失败后重试间隔</param>
         /// <param name="timeOut">尝试连接多久</param>
         /// <returns></returns>
-        internal async Task<bool> TryDoConnectRegistryTaskAsync(int delayTime = 1000, int timeOut = 1000*60*30)
+        internal async Task<bool> TryDoConnectRegistryTaskAsync(int delayTime = 1000, int timeOut = 1000 * 60 * 30)
         {
             DateTime expiredTime = DateTime.Now.AddMilliseconds(timeOut);
             //如果已经有TryDoConnectRegistryTaskAsync任务在进行，直接取结果，不用真的开启任务(这个时候是不会更新InnerRegistryState的)
@@ -1138,11 +1149,11 @@ namespace DubboNet.Clients
                 while (DateTime.Now < expiredTime)
                 {
                     await Task.Delay(delayTime);
-                    if(InnerRegistryState == RegistryState.Connected)
+                    if (InnerRegistryState == RegistryState.Connected)
                     {
                         return true;
                     }
-                    else if(InnerRegistryState == RegistryState.TryConnect)
+                    else if (InnerRegistryState == RegistryState.TryConnect)
                     {
                         continue;
                     }
@@ -1163,9 +1174,9 @@ namespace DubboNet.Clients
             }
             InnerRegistryState = RegistryState.TryConnect;
             //如果timeOut为0则直接执行一次ConnectZooKeeperAsync
-            if (timeOut==0)
+            if (timeOut == 0)
             {
-                if(await _innerMyZookeeper.ConnectZooKeeperAsync())
+                if (await _innerMyZookeeper.ConnectZooKeeperAsync())
                 {
                     InnerRegistryState = RegistryState.Connected;
                     return true;
@@ -1174,9 +1185,9 @@ namespace DubboNet.Clients
                 return false;
             }
             //开始Retry任务
-            while(DateTime.Now<expiredTime)
+            while (DateTime.Now < expiredTime)
             {
-                if(IsDisposed)
+                if (IsDisposed)
                 {
                     break;
                 }
@@ -1185,7 +1196,7 @@ namespace DubboNet.Clients
                     InnerRegistryState = RegistryState.Connected;
                     return true;
                 }
-                if(await _innerMyZookeeper.ConnectZooKeeperAsync())
+                if (await _innerMyZookeeper.ConnectZooKeeperAsync())
                 {
                     InnerRegistryState = RegistryState.Connected;
                     return true;
@@ -1459,10 +1470,10 @@ namespace DubboNet.Clients
         /// </summary>
         /// <param name="funcEndPoint"></param>
         /// <returns></returns>
-        private Tuple<string,string> GetSeviceNameFormFuncEndPoint(string funcEndPoint)
+        private Tuple<string, string> GetSeviceNameFormFuncEndPoint(string funcEndPoint)
         {
             string serviceName, funcName = null;
-            if(string.IsNullOrEmpty(funcEndPoint))
+            if (string.IsNullOrEmpty(funcEndPoint))
             {
                 serviceName = DefaultServiceName;
                 funcName = DefaultFuncName;
@@ -1490,7 +1501,7 @@ namespace DubboNet.Clients
                 serviceName = DefaultServiceName;
                 funcName = funcEndPoint;
             }
-            return new Tuple<string,string>(serviceName, funcName);
+            return new Tuple<string, string>(serviceName, funcName);
         }
 
 
@@ -1569,8 +1580,8 @@ namespace DubboNet.Clients
         // TODO: 仅当“Dispose(bool disposing)”拥有用于释放未托管资源的代码时才替代终结器
         ~DubboClient()
         {
-           //不要更改此代码。请将清理代码放入“Dispose(bool disposing)”方法中
-           Dispose(disposing: false);
+            //不要更改此代码。请将清理代码放入“Dispose(bool disposing)”方法中
+            Dispose(disposing: false);
         }
 
         /// <summary>
