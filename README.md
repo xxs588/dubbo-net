@@ -2,7 +2,7 @@
 
 **English** | [简体中文](readme_cn.md)
 
-DubboNet is a Dubbo client library for .NET. It discovers Providers through ZooKeeper or Nacos and invokes Java interfaces through classic Dubbo TCP/Hessian2, Triple HTTP/JSON, or explicitly enabled binary Triple HTTP/2 with Java wrappers and Hessian2. The caller does not need to reference a Java interface JAR.
+DubboNet is a Dubbo client library for .NET. It discovers Providers through ZooKeeper, Nacos, or the experimental etcd interface-level registry adapter and invokes Java interfaces through classic Dubbo TCP/Hessian2, Triple HTTP/JSON, or explicitly enabled binary Triple HTTP/2 with Java wrappers and Hessian2. The caller does not need to reference a Java interface JAR.
 
 > The core library targets **.NET Standard 2.0, .NET 8 and .NET 10**. Building the source still requires the .NET 10 SDK; examples use .NET 10, unit tests run on .NET 8/10, and E2E also validates .NET 6 consumers. These targets apply to this source branch and packages built from it, not previously published personal-project packages. Native Dubbo TCP invocation has been verified against a **Dubbo 2.7.3** Provider; the first phase of Triple support has been verified against a **Dubbo 3.3.6** Java Interface Provider. Read [Compatibility](#compatibility) for the boundaries of support.
 
@@ -11,6 +11,7 @@ DubboNet is a Dubbo client library for .NET. It discovers Providers through ZooK
 ## Features
 
 - Automatic Provider discovery and subscriptions through classic interface-level ZooKeeper directories or interface-level Nacos Naming services.
+- Experimental classic interface-level Provider discovery through the etcd v3 HTTP/JSON gateway.
 - Automatic actuator selection based on the Provider URL scheme:
   - `dubbo://`: `NativeDubboActuatorSuite`, using Dubbo2 TCP frames and Hessian2 generic invocation.
   - `tri://`: `TripleDubboActuatorSuite`, using Java Interface Unary HTTP/JSON by default, or explicit HTTP/2 wrapper/Hessian2 invocation.
@@ -34,6 +35,7 @@ DubboClient
    |-- Registry
    |       |-- ZooKeeper --> /dubbo/{interface}/providers + Watch
    |       +-- Nacos -----> providers:{interface}:{version}:{group} + Subscribe
+   |       +-- etcd ------> /{root}/{interface}/providers/{encoded-url} + revision Watch
    |
    |-- DubboMetadataManager
    |       |-- release >= 2.7.3 or unknown --> Metadata center FullServiceDefinition
@@ -102,6 +104,26 @@ using var client = new DubboClient(
         MetadataRootPath = "dubbo-metadata-prod"
     });
 ```
+
+To use the experimental etcd Provider registry adapter, use `etcd://` for an
+HTTP gateway or `etcds://` for an HTTPS gateway:
+
+```csharp
+using var client = new DubboClient(
+    "etcd://127.0.0.1:2379",
+    new DubboClient.DubboClientConf
+    {
+        // PR B does not implement etcd Metadata. Name a ZooKeeper or Nacos
+        // Metadata center explicitly.
+        MetadataCenterAddress = "127.0.0.1:2181"
+    });
+```
+
+The Gateway must be enabled on the etcd server. The current adapter accepts one
+gateway authority without credentials, query parameters, fragments, or proxy
+paths. Consumer Registration and etcd Metadata are not available for an etcd
+registry. The adapter reads classic interface-level Provider keys and watches
+the directory from the snapshot revision plus one.
 
 The service and method names can be separated by `#`, `.`, or `/`, for example:
 
@@ -601,7 +623,7 @@ disposing a DubboClient removes its subscriptions and business connections, not 
 | Setting | Default | Description |
 | --- | ---: | --- |
 | `DubboRootPath` | Automatic | ZooKeeper: `/dubbo/`; Nacos Naming: `DEFAULT_GROUP` (leading/trailing `/` removed automatically) |
-| `MetadataCenterAddress` | Registry address | ZooKeeper or `nacos://` Nacos metadata center; the same address reuses the client |
+| `MetadataCenterAddress` | Registry address | ZooKeeper or `nacos://` Nacos metadata center; etcd requires an explicit ZooKeeper or Nacos address |
 | `MetadataRootPath` | Automatic | Nacos Config: `dubbo`; ZooKeeper: the ZooKeeper registry root, or `/dubbo` for mixed registry/metadata center types |
 | `DubboRequestTimeout` | `60000` ms | Maximum wait for a business request |
 | `TelnetMetadataTimeout` | `10000` ms | Timeout for one Telnet metadata probe; non-positive values revert to the default |
@@ -691,7 +713,8 @@ The table distinguishes real-environment verification from conditional compatibi
 | Other Standard 2.0 implementations | **API-compatible candidates, unverified** | Unity, Xamarin, Mono, mobile, trimming and NativeAOT are not implied by the TFM |
 | Classic interface-level ZooKeeper registration | **Supported** | Reads `/dubbo/{interface}/providers` and installs watches |
 | Nacos 2.5.4 interface-level registration | **Verified in a real environment** | Naming Provider discovery/subscriptions and Config remote metadata reads/listeners; verified with Dubbo 3.2.20 and 3.3.6 |
-| Other registries such as Consul or Kubernetes | **Not implemented** | `DubboClient` currently implements ZooKeeper and Nacos |
+| etcd v3 classic interface-level registration | **Experimental** | Uses the HTTP/JSON Gateway, with single-endpoint unauthenticated configuration and no etcd Metadata or Consumer Registration |
+| Other registries such as Consul or Kubernetes | **Not implemented** | `DubboClient` currently implements ZooKeeper, Nacos, and the experimental etcd adapter |
 | Dubbo 2.7.3 + `dubbo://` + Hessian2 | **Verified in a real environment** | No-argument, single-argument, two-argument calls, and metadata/Telnet fallback verified |
 | Other Dubbo versions `>= 2.7.3` | **Conditionally compatible; not verified individually** | Requires classic interface-level ZooKeeper directories, `dubbo://`, Hessian2, and `$invoke` generic invocation |
 | Dubbo `< 2.7.3` | **Conditionally compatible; not verified individually** | Automatic signatures depend on Provider Telnet; explicit Java types can bypass metadata entirely |

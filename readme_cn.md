@@ -2,7 +2,7 @@
 
 [English](README.md) | **简体中文**
 
-DubboNet 是面向 .NET 的 Dubbo 客户端库，可以从 ZooKeeper 或 Nacos 发现 Provider，并通过经典 Dubbo TCP/Hessian2、Triple HTTP/JSON，或显式启用的 HTTP/2 Java wrapper/Hessian2 二进制 Triple 调用 Java 接口。调用方不需要引用 Java 接口 JAR。
+DubboNet 是面向 .NET 的 Dubbo 客户端库，可以从 ZooKeeper、Nacos 或实验性的 etcd 接口级注册中心适配器发现 Provider，并通过经典 Dubbo TCP/Hessian2、Triple HTTP/JSON，或显式启用的 HTTP/2 Java wrapper/Hessian2 二进制 Triple 调用 Java 接口。调用方不需要引用 Java 接口 JAR。
 
 > 核心库同时目标化 **.NET Standard 2.0、.NET 8 和 .NET 10**。源码构建仍需要 .NET 10 SDK；示例使用 .NET 10，单元测试运行于 .NET 8/10，端到端测试也验证 .NET 6 消费者。这些目标适用于当前源码及由其构建的新包，不会改变此前发布的个人项目 NuGet 包。原生 Dubbo TCP 已在 **Dubbo 2.7.3** Provider 上完成真实环境验证；Triple 第一期已在 **Dubbo 3.3.6** Java Interface Provider 上完成真实环境验证。请先阅读[版本兼容性 / Compatibility](#版本兼容性--compatibility)。
 
@@ -11,6 +11,7 @@ DubboNet 是面向 .NET 的 Dubbo 客户端库，可以从 ZooKeeper 或 Nacos �
 ## 功能概览 / Features
 
 - 从 ZooKeeper 的经典接口级目录或 Nacos 接口级 Naming 服务自动发现和订阅 Provider。
+- 通过 etcd v3 HTTP/JSON Gateway 实验性支持经典接口级 Provider 发现。
 - 根据 Provider URL scheme 自动选择执行器：
   - `dubbo://`：`NativeDubboActuatorSuite`，使用 Dubbo2 TCP 帧和 Hessian2 泛化调用。
   - `tri://`：`TripleDubboActuatorSuite`，默认使用 Java Interface Unary HTTP/JSON，也可显式选择 HTTP/2 wrapper/Hessian2 调用。
@@ -34,6 +35,7 @@ DubboClient
    |-- 注册中心
    |       |-- ZooKeeper --> /dubbo/{interface}/providers + Watch
    |       +-- Nacos -----> providers:{interface}:{version}:{group} + Subscribe
+   |       +-- etcd ------> /{root}/{interface}/providers/{encoded-url} + revision Watch
    |
    |-- DubboMetadataManager
    |       |-- release >= 2.7.3 或未知 --> 元数据中心 FullServiceDefinition
@@ -45,6 +47,20 @@ DubboClient
            |-- dubbo:// --> NativeDubboActuatorSuite --> Dubbo TCP + Hessian2
            +-- tri://   --> TripleDubboActuatorSuite --> HTTP/JSON 或显式 HTTP/2 wrapper
 ```
+
+使用实验性的 etcd Provider 注册中心适配器时，HTTP Gateway 使用 `etcd://`，HTTPS Gateway 使用 `etcds://`：
+
+```csharp
+using var client = new DubboClient(
+    "etcd://127.0.0.1:2379",
+    new DubboClient.DubboClientConf
+    {
+        // PR B 尚未实现 etcd 元数据，需要显式指定 ZooKeeper 或 Nacos 元数据中心。
+        MetadataCenterAddress = "127.0.0.1:2181"
+    });
+```
+
+服务端必须启用 etcd Gateway。当前适配器只接受一个不带凭据、查询参数、片段和代理路径的 Gateway 地址。etcd 注册中心不支持 Consumer Registration 和 etcd Metadata，只读取经典接口级 Provider key，并从快照 revision 加一开始监听目录变化。
 
 `release` 只决定元数据获取顺序；执行器由 Provider URL 的 scheme 决定。Provider URL 中的 `dubbo=2.0.2` 是经典线协议版本，`version` 和 `group` 则是服务路由信息，这几个字段不要混用。
 

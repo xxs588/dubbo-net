@@ -96,6 +96,89 @@ public class EtcdProviderRegistryTest
         Assert.Equal(1, watchRequests);
     }
 
+    [Fact]
+    public async Task IgnoresNestedProviderKeys()
+    {
+        string valid = "/dubbo/demo.Service/providers/dubbo%3A%2F%2F127.0.0.1%3A20880%2Fdemo.Service";
+        string nested = valid + "/unexpected-child";
+        using var registry = new EtcdProviderRegistry(new Uri("http://localhost:2379"), "/dubbo", new Handler(request =>
+        {
+            string body = "{\"header\":{\"revision\":\"7\"},\"kvs\":["
+                + "{\"key\":\"" + Convert.ToBase64String(Encoding.UTF8.GetBytes(valid)) + "\"},"
+                + "{\"key\":\"" + Convert.ToBase64String(Encoding.UTF8.GetBytes(nested)) + "\"}]}";
+            return Task.FromResult(Response(HttpStatusCode.OK, body));
+        }));
+
+        ProviderRegistrySnapshot snapshot = await registry.GetSnapshotAsync("demo.Service", _ => Task.CompletedTask);
+
+        Assert.Single(snapshot.EndPoints);
+    }
+
+    [Fact]
+    public async Task StopsRetryingWhenWatchIsForbidden()
+    {
+        int watchRequests = 0;
+        using var registry = new EtcdProviderRegistry(new Uri("http://localhost:2379"), "/dubbo", new Handler(request =>
+        {
+            if (request.RequestUri!.AbsolutePath == "/v3/kv/range")
+                return Task.FromResult(Response(HttpStatusCode.OK, "{\"header\":{\"revision\":\"7\"}}"));
+            Interlocked.Increment(ref watchRequests);
+            return Task.FromResult(Response(HttpStatusCode.Forbidden, "{}"));
+        }));
+
+        await registry.GetSnapshotAsync("demo.Service", _ => Task.CompletedTask);
+        await Task.Delay(1200);
+
+        Assert.Equal(1, watchRequests);
+    }
+
+    [Fact]
+    public async Task IdleWatchTriggersRefresh()
+    {
+        var changed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var registry = new EtcdProviderRegistry(
+            new Uri("http://localhost:2379"),
+            "/dubbo",
+            new Handler(request =>
+            {
+                if (request.RequestUri!.AbsolutePath == "/v3/kv/range")
+                    return Task.FromResult(Response(HttpStatusCode.OK, "{\"header\":{\"revision\":\"7\"}}"));
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StreamContent(new BlockingStream())
+                });
+            }),
+            TimeSpan.FromMilliseconds(50));
+
+        await registry.GetSnapshotAsync("demo.Service", _ =>
+        {
+            changed.TrySetResult(true);
+            return Task.CompletedTask;
+        });
+
+        await changed.Task.WaitAsync(TimeSpan.FromSeconds(3));
+    }
+
+    [Fact]
+    public async Task ReleaseServiceDisposesPendingWatchStream()
+    {
+        var stream = new BlockingStream();
+        using var registry = new EtcdProviderRegistry(new Uri("http://localhost:2379"), "/dubbo", new Handler(request =>
+        {
+            if (request.RequestUri!.AbsolutePath == "/v3/kv/range")
+                return Task.FromResult(Response(HttpStatusCode.OK, "{\"header\":{\"revision\":\"7\"}}"));
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StreamContent(stream)
+            });
+        }));
+
+        await registry.GetSnapshotAsync("demo.Service", _ => Task.CompletedTask);
+        registry.ReleaseService("demo.Service");
+
+        await stream.Disposed.WaitAsync(TimeSpan.FromSeconds(3));
+    }
+
     [Theory]
     [InlineData(HttpStatusCode.Forbidden, (int)ProviderRegistrySnapshotState.PermissionDenied)]
     [InlineData(HttpStatusCode.NotFound, (int)ProviderRegistrySnapshotState.InvalidRequest)]
@@ -199,6 +282,8 @@ public class EtcdProviderRegistryTest
     private sealed class BlockingStream : Stream
     {
         private readonly TaskCompletionSource<bool> _closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        internal Task Disposed => _closed.Task;
 
         public override bool CanRead => true;
         public override bool CanSeek => false;

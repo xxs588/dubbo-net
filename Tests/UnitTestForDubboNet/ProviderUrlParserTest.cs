@@ -35,6 +35,22 @@ public class ProviderUrlParserTest
         Assert.Equal("qa", endpoint.Group);
     }
 
+    [Fact]
+    public void PreservesLiteralPlusWhenDecodingTheProviderKey()
+    {
+        string encoded = "dubbo%3A%2F%2F127.0.0.1%3A20880%2Fdemo.Service%3Finterface%3Ddemo.Service%26group%3Dqa%252Ba";
+        Assert.True(ProviderUrlParser.TryParse(encoded, out var endpoint));
+        Assert.Equal("qa+a", endpoint.Group);
+    }
+
+    [Fact]
+    public void RejectsAmbiguousUnescapedAmpersandInProviderQuery()
+    {
+        string encoded = "dubbo%3A%2F%2F127.0.0.1%3A20880%2Fdemo.Service%3Fgroup%3Dqa%2Ba+%26%E4%B8%AD%E6%96%87%26interface%3Ddemo.Service";
+        Assert.False(ProviderUrlParser.TryParse(encoded, out var endpoint));
+        Assert.Null(endpoint);
+    }
+
     [Theory]
     [InlineData("http%3A%2F%2F127.0.0.1%3A20880")]
     [InlineData("dubbo%3a%2f%2f127.0.0.1%3A20880")]

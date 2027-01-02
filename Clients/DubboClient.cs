@@ -388,26 +388,12 @@ namespace DubboNet.Clients
                 //throw new ArgumentNullException(nameof(dubboClientConf));
                 dubboClientConf = new DubboClientConf();
             }
-            bool registryUsesEtcd = registryCoonectString.StartsWith("etcd://", StringComparison.OrdinalIgnoreCase)
-                || registryCoonectString.StartsWith("etcds://", StringComparison.OrdinalIgnoreCase);
-            if (registryUsesEtcd && string.IsNullOrWhiteSpace(dubboClientConf.MetadataCenterAddress))
-                throw new ArgumentException("An explicit ZooKeeper or Nacos metadata center is required with an etcd registry.", nameof(dubboClientConf));
+            bool registryUsesEtcd = EtcdRegistryConfiguration.IsConnectionString(registryCoonectString);
             Uri etcdGateway = null;
             if (registryUsesEtcd)
             {
-                if (!Uri.TryCreate(registryCoonectString, UriKind.Absolute, out Uri etcdAddress)
-                    || etcdAddress.Port <= 0 || !string.IsNullOrEmpty(etcdAddress.UserInfo)
-                    || !string.IsNullOrEmpty(etcdAddress.Query) || !string.IsNullOrEmpty(etcdAddress.Fragment)
-                    || (etcdAddress.AbsolutePath != "" && etcdAddress.AbsolutePath != "/"))
-                    throw new ArgumentException("etcd registry requires etcd://host:port or etcds://host:port without credentials, path or query.", nameof(registryCoonectString));
-                etcdGateway = new UriBuilder(etcdAddress)
-                {
-                    Scheme = etcdAddress.Scheme.Equals("etcds", StringComparison.OrdinalIgnoreCase) ? "https" : "http"
-                }.Uri;
-                string metadataAddress = dubboClientConf.MetadataCenterAddress.Trim();
-                if (metadataAddress.StartsWith("etcd://", StringComparison.OrdinalIgnoreCase)
-                    || metadataAddress.StartsWith("etcds://", StringComparison.OrdinalIgnoreCase))
-                    throw new ArgumentException("etcd metadata is not supported.", nameof(dubboClientConf));
+                etcdGateway = EtcdRegistryConfiguration.ParseGateway(registryCoonectString);
+                EtcdRegistryConfiguration.ValidateMetadataCenter(dubboClientConf.MetadataCenterAddress);
             }
             MetadataCenterAddress = string.IsNullOrWhiteSpace(dubboClientConf.MetadataCenterAddress)
                 ? registryCoonectString

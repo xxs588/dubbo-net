@@ -36,10 +36,17 @@ namespace DubboNet.Registry
         private readonly string _root;
         private readonly object _sync = new object();
         private readonly Dictionary<string, CancellationTokenSource> _watches = new Dictionary<string, CancellationTokenSource>(StringComparer.Ordinal);
+        private readonly HashSet<string> _subscriptions = new HashSet<string>(StringComparer.Ordinal);
         private readonly CancellationTokenSource _lifetime = new CancellationTokenSource();
+        private readonly TimeSpan _watchIdleTimeout;
         private bool _disposed;
 
-        internal EtcdProviderRegistry(Uri gateway, string root, HttpMessageHandler handler = null)
+        private static readonly TimeSpan RangeTimeout = TimeSpan.FromSeconds(10);
+        private static readonly TimeSpan WatchConnectTimeout = TimeSpan.FromSeconds(10);
+        private static readonly TimeSpan WatchIdleTimeout = TimeSpan.FromSeconds(60);
+        private static readonly TimeSpan WatchRecoveryDelay = TimeSpan.FromSeconds(1);
+
+        internal EtcdProviderRegistry(Uri gateway, string root, HttpMessageHandler handler = null, TimeSpan? watchIdleTimeout = null)
         {
             if (gateway == null || (gateway.Scheme != Uri.UriSchemeHttp && gateway.Scheme != Uri.UriSchemeHttps))
                 throw new ArgumentException("etcd gateway must be an HTTP or HTTPS URL.", nameof(gateway));
@@ -48,6 +55,9 @@ namespace DubboNet.Registry
             _client = handler == null ? new HttpClient() : new HttpClient(handler);
             _client.BaseAddress = new Uri(gateway.GetLeftPart(UriPartial.Authority) + "/");
             _client.Timeout = Timeout.InfiniteTimeSpan;
+            _watchIdleTimeout = watchIdleTimeout ?? WatchIdleTimeout;
+            if (_watchIdleTimeout <= TimeSpan.Zero)
+                throw new ArgumentOutOfRangeException(nameof(watchIdleTimeout));
         }
 
         public async Task<ProviderRegistrySnapshot> GetSnapshotAsync(string serviceName, Func<ProviderRegistryChange, Task> onChanged)
@@ -63,7 +73,7 @@ namespace DubboNet.Registry
                 using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token))
                 using (var content = new StringContent(body, Encoding.UTF8, "application/json"))
                 {
-                    timeout.CancelAfter(TimeSpan.FromSeconds(10));
+                    timeout.CancelAfter(RangeTimeout);
                     using (var response = await _client.PostAsync("v3/kv/range", content, timeout.Token).ConfigureAwait(false))
                     {
                         if (!response.IsSuccessStatusCode)
@@ -80,9 +90,16 @@ namespace DubboNet.Registry
                                 {
                                     string decoded = Encoding.UTF8.GetString(Convert.FromBase64String(kv.GetProperty("key").GetString()));
                                     if (!decoded.StartsWith(prefix, StringComparison.Ordinal)) throw new FormatException("etcd returned a key outside the requested prefix.");
-                                    if (ProviderUrlParser.TryParse(decoded.Substring(prefix.Length), out DubboServiceEndPointInfo endpoint)) endpoints.Add(endpoint);
+                                    string providerKey = decoded.Substring(prefix.Length);
+                                    if (providerKey.IndexOf('/') >= 0)
+                                    {
+                                        MyLogger.LogWarning($"[EtcdProviderRegistry] Ignoring nested provider key {decoded}");
+                                        continue;
+                                    }
+                                    if (ProviderUrlParser.TryParse(providerKey, out DubboServiceEndPointInfo endpoint)) endpoints.Add(endpoint);
                                 }
                             }
+                            lock (_sync) _subscriptions.Add(serviceName);
                             StartWatch(serviceName, body, revision, onChanged);
                             return new ProviderRegistrySnapshot(serviceName, endpoints, endpoints.Count == 0 ? ProviderRegistrySnapshotState.Empty : ProviderRegistrySnapshotState.Available, revision: revision);
                         }
@@ -123,8 +140,19 @@ namespace DubboNet.Registry
             }
         }
 
+        private bool IsSubscribed(string serviceName)
+        {
+            lock (_sync) return !_disposed && _subscriptions.Contains(serviceName);
+        }
+
+        private bool HasActiveWatch(string serviceName)
+        {
+            lock (_sync) return _watches.ContainsKey(serviceName);
+        }
+
         private async Task WatchAsync(string serviceName, string rangeBody, long revision, Func<ProviderRegistryChange, Task> onChanged, CancellationTokenSource lifetime)
         {
+            bool recover = true;
             try
             {
                 using (JsonDocument range = JsonDocument.Parse(rangeBody))
@@ -132,28 +160,49 @@ namespace DubboNet.Registry
                 {
                     string body = JsonSerializer.Serialize(new { create_request = new { key = range.RootElement.GetProperty("key").GetString(), range_end = range.RootElement.GetProperty("range_end").GetString(), start_revision = (revision + 1).ToString() } });
                     request.Content = new StringContent(body, Encoding.UTF8, "application/json");
-                    using (var response = await _client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, lifetime.Token).ConfigureAwait(false))
+                    using (var connectTimeout = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token))
                     {
-                        response.EnsureSuccessStatusCode();
-                        using (lifetime.Token.Register(() => response.Dispose()))
-                        using (var stream = await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
-                        using (var reader = new StreamReader(stream))
+                        connectTimeout.CancelAfter(WatchConnectTimeout);
+                        using (var response = await _client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, connectTimeout.Token).ConfigureAwait(false))
                         {
-                            while (!lifetime.IsCancellationRequested)
+                            if (!response.IsSuccessStatusCode)
                             {
-                                string line = await reader.ReadLineAsync().ConfigureAwait(false);
-                                if (line == null) break;
-                                using (JsonDocument message = JsonDocument.Parse(line))
+                                recover = IsTransient(response.StatusCode);
+                                throw new HttpRequestException("etcd watch returned HTTP " + (int)response.StatusCode);
+                            }
+                            using (lifetime.Token.Register(() => response.Dispose()))
+                            using (var stream = await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
+                            using (var reader = new StreamReader(stream))
+                            {
+                                while (!lifetime.IsCancellationRequested)
                                 {
-                                    JsonElement document = message.RootElement;
-                                    if (document.TryGetProperty("error", out _)) break;
-                                    if (!document.TryGetProperty("result", out JsonElement result)) throw new FormatException("Invalid etcd watch response.");
-                                    if (result.TryGetProperty("canceled", out JsonElement canceled) && canceled.ValueKind == JsonValueKind.True) break;
-                                    if (result.TryGetProperty("events", out JsonElement events) && events.GetArrayLength() > 0)
+                                    string line = await ReadLineWithTimeoutAsync(reader, response, lifetime.Token).ConfigureAwait(false);
+                                    if (line == null) break;
+                                    using (JsonDocument message = JsonDocument.Parse(line))
                                     {
-                                        RetireWatch(serviceName, lifetime);
-                                        await onChanged(new ProviderRegistryChange(serviceName)).ConfigureAwait(false);
-                                        return;
+                                        JsonElement document = message.RootElement;
+                                        if (document.TryGetProperty("error", out _))
+                                        {
+                                            recover = false;
+                                            break;
+                                        }
+                                        if (!document.TryGetProperty("result", out JsonElement result)) throw new FormatException("Invalid etcd watch response.");
+                                        if (result.TryGetProperty("error", out JsonElement error))
+                                        {
+                                            recover = !IsPermissionError(result, error);
+                                            break;
+                                        }
+                                        if (result.TryGetProperty("canceled", out JsonElement canceled) && canceled.ValueKind == JsonValueKind.True)
+                                        {
+                                            recover = !IsPermissionError(result, result);
+                                            break;
+                                        }
+                                        if (result.TryGetProperty("events", out JsonElement events) && events.GetArrayLength() > 0)
+                                        {
+                                            RetireWatch(serviceName, lifetime);
+                                            await onChanged(new ProviderRegistryChange(serviceName)).ConfigureAwait(false);
+                                            return;
+                                        }
                                     }
                                 }
                             }
@@ -163,17 +212,20 @@ namespace DubboNet.Registry
             }
             catch (Exception error)
             {
-                if (!lifetime.IsCancellationRequested) MyLogger.LogWarning($"[EtcdProviderWatch] {serviceName}: {error.Message}");
+                if (!lifetime.IsCancellationRequested)
+                    MyLogger.LogWarning($"[EtcdProviderWatch] {serviceName}: {error.Message}");
             }
             finally
             {
-                bool recover = RetireWatch(serviceName, lifetime);
-                while (recover)
+                RetireWatch(serviceName, lifetime);
+                while (recover && IsSubscribed(serviceName) && !HasActiveWatch(serviceName))
                 {
-                    // Retry invalidation until a successful snapshot installs a new watch.
-                    try { await Task.Delay(1000, lifetime.Token).ConfigureAwait(false); await onChanged(new ProviderRegistryChange(serviceName)).ConfigureAwait(false); }
+                    try
+                    {
+                        await Task.Delay(WatchRecoveryDelay, lifetime.Token).ConfigureAwait(false);
+                        await onChanged(new ProviderRegistryChange(serviceName)).ConfigureAwait(false);
+                    }
                     catch (Exception error) { if (!lifetime.IsCancellationRequested) MyLogger.LogWarning($"[EtcdProviderWatch] refresh failed: {error.Message}"); }
-                    lock (_sync) recover = !_disposed && !lifetime.IsCancellationRequested && _watches.TryGetValue(serviceName, out var active) && ReferenceEquals(active, lifetime);
                 }
                 lifetime.Dispose();
             }
@@ -182,17 +234,59 @@ namespace DubboNet.Registry
         public void ReleaseService(string serviceName)
         {
             CancellationTokenSource watch;
-            lock (_sync) { if (!_watches.TryGetValue(serviceName, out watch)) return; _watches.Remove(serviceName); }
+            lock (_sync)
+            {
+                _subscriptions.Remove(serviceName);
+                if (!_watches.TryGetValue(serviceName, out watch)) return;
+                _watches.Remove(serviceName);
+            }
             watch.Cancel();
         }
 
         public void Dispose()
         {
             CancellationTokenSource[] watches;
-            lock (_sync) { if (_disposed) return; _disposed = true; watches = new List<CancellationTokenSource>(_watches.Values).ToArray(); _watches.Clear(); }
+            lock (_sync)
+            {
+                if (_disposed) return;
+                _disposed = true;
+                watches = new List<CancellationTokenSource>(_watches.Values).ToArray();
+                _watches.Clear();
+                _subscriptions.Clear();
+            }
             _lifetime.Cancel();
             foreach (CancellationTokenSource watch in watches) watch.Cancel();
             _client.Dispose();
+        }
+
+        private async Task<string> ReadLineWithTimeoutAsync(StreamReader reader, HttpResponseMessage response, CancellationToken cancellationToken)
+        {
+            Task<string> read = reader.ReadLineAsync();
+            using var timeoutSource = new CancellationTokenSource();
+            timeoutSource.CancelAfter(_watchIdleTimeout);
+            Task timeout = Task.Delay(Timeout.InfiniteTimeSpan, timeoutSource.Token);
+            Task canceled = Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            Task completed = await Task.WhenAny(read, timeout, canceled).ConfigureAwait(false);
+            if (completed == read) return await read.ConfigureAwait(false);
+            response.Dispose();
+            try { await read.ConfigureAwait(false); }
+            catch { }
+            cancellationToken.ThrowIfCancellationRequested();
+            throw new TimeoutException("etcd watch was idle for too long.");
+        }
+
+        private static bool IsTransient(HttpStatusCode status) =>
+            (int)status >= 500 || status == HttpStatusCode.RequestTimeout || status == (HttpStatusCode)429;
+
+        private static bool IsPermissionError(JsonElement result, JsonElement error)
+        {
+            if (result.TryGetProperty("grpc_code", out JsonElement code)
+                && int.TryParse(code.ToString(), out int grpcCode)
+                && (grpcCode == 7 || grpcCode == 16))
+                return true;
+            string text = error.ToString();
+            return text.IndexOf("permission", StringComparison.OrdinalIgnoreCase) >= 0
+                || text.IndexOf("unauthorized", StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
         private static string EncodeServiceName(string serviceName)

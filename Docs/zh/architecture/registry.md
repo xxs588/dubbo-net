@@ -4,7 +4,7 @@
 
 ## 模块职责
 
-注册与发现按 Java 接口查找 Provider 地址：从 ZooKeeper 的接口级 `providers` 节点或 Nacos Naming 获取实例，转换为调用方可用的端点，并接收地址变化通知。它负责**发现地址**，不保存业务调用的候选集合；候选的维护与选择由[服务 Driver](selection.md)负责。Java 方法定义由[元数据](metadata.md)处理，请求的发送由[传输](transport.md)处理。
+注册与发现按 Java 接口查找 Provider 地址：从 ZooKeeper 的接口级 `providers` 节点、Nacos Naming 或经典接口级 etcd Provider key 获取实例，转换为调用方可用的端点，并接收地址变化通知。它负责**发现地址**，不保存业务调用的候选集合；候选的维护与选择由[服务 Driver](selection.md)负责。Java 方法定义由[元数据](metadata.md)处理，请求的发送由[传输](transport.md)处理。
 
 ## 查询与交接
 
@@ -16,6 +16,7 @@
 | --- | --- | --- |
 | ZooKeeper | `ZooKeeperProviderRegistry` 读取接口 `providers` 路径下的 `dubbo://`、`tri://` 子节点并规范化端点；只收录 host 能解析为 IP 地址的记录，不做 DNS 解析。 | 适配器用共享 watcher 将一次性 children watch 转成服务级快照失效通知。空的 `providers` 目录同样安装 watch；目录尚未创建时直接在 `providers` 路径安装存在性 watch，无需列举接口父目录。 |
 | Nacos Naming | `NacosProviderRegistry` 按接口及分组查询实例，只使用健康、已启用的实例。 | 通过 `MyNacos` 的 Naming 订阅产生同一种服务级失效通知。 |
+| etcd v3 Gateway | `EtcdProviderRegistry` 读取经典 `/providers/` 前缀，每个 key 只接受一个编码后的 Provider URL，并从快照 revision 加一开始监听。 | HTTP/JSON Watch 流产生服务级失效通知；后续快照复用已有 Watch。 |
 
 空快照、暂时不可用、无效请求和权限错误由状态区分。ZooKeeper 子节点全部被过滤时是空端点快照；缺少端口或端口为零的 URL 逐项忽略，避免异常注册数据使其他健康节点的快照也不可用；SDK/连接异常不伪装成空结果。ZooKeeper 路径校验、SDK 的 `ArgumentException`/`BadArguments` 和 Nacos 无效参数映射为无效请求；无效的 ZooKeeper 完整路径会在注册路由或读取之前被拒绝；ZooKeeper 的 `NoAuth`/`AuthFailed` 与 Nacos 的 `NO_RIGHT` 映射为权限错误。
 
@@ -64,6 +65,7 @@ Nacos Naming 订阅由 `NacosProviderRegistry` 持有；适配器释放时只移
 | --- | --- |
 | [`DubboClient.cs`](../../../Clients/DubboClient.cs) | 协调业务调用与元数据查询的发现、结果交接、变化后的 Driver/元数据刷新及生命周期。 |
 | [`ProviderDiscovery.cs`](../../../Registry/ProviderDiscovery.cs) | 后端无关快照协调、在途查询复用和变化后刷新交接。 |
+| [`EtcdProviderRegistry.cs`](../../../Registry/EtcdProviderRegistry.cs) | 经典 etcd Gateway 范围快照、revision Watch、恢复和订阅生命周期。 |
 | [`ProviderRegistryAdapter.cs`](../../../Registry/ProviderRegistryAdapter.cs) | ZooKeeper/Nacos Provider 查询、规范化快照、变化失效通知和订阅生命周期。 |
 | [`DubboClientZookeeperWatcher.cs`](../../../Clients/DubboClientZookeeperWatcher.cs) | ZooKeeper 连接断线、恢复和会话过期的连接状态处理。 |
 | [`MyZookeeper.cs`](../../../Registry/MyZookeeper.cs) / [`MyNacos.cs`](../../../Registry/MyNacos.cs) | 注册中心 SDK 查询、连接重试及 Nacos Naming 通知。 |

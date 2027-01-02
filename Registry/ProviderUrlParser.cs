@@ -36,7 +36,25 @@ namespace DubboNet.Registry
                 return false;
             }
 
-            string providerUrl = System.Web.HttpUtility.UrlDecode(child, System.Text.Encoding.UTF8);
+            // The provider key is encoded as one URL. Decode percent escapes without
+            // applying form semantics so a literal '+' is not silently changed to a space.
+            // Dubbo's historical form encoding cannot distinguish an original '+' from
+            // a space encoded as '+'. An unescaped '&' inside a value is likewise
+            // ambiguous, so reject query segments without a key/value separator instead
+            // of silently routing with a truncated group or interface value.
+            string providerUrl = Uri.UnescapeDataString(child).Replace("+", "%2B");
+            int queryStart = providerUrl.IndexOf('?');
+            if (queryStart >= 0)
+            {
+                foreach (string segment in providerUrl.Substring(queryStart + 1).Split('&'))
+                {
+                    if (segment.Length > 0 && segment.IndexOf('=') < 0)
+                    {
+                        MyLogger.LogWarning($"[GetSeviceProviderEndPoints] Ambiguous provider query {child}");
+                        return false;
+                    }
+                }
+            }
             if (!Uri.TryCreate(providerUrl, UriKind.Absolute, out Uri endpointUri))
             {
                 MyLogger.LogWarning($"[GetSeviceProviderEndPoints] Uri.TryCreate error {child}");

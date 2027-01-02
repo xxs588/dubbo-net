@@ -4,7 +4,7 @@
 
 ## Responsibility
 
-Registry discovery looks up Provider addresses for a Java interface. It reads interface-level ZooKeeper `providers` nodes or Nacos Naming instances, converts them into endpoints for its caller, and receives address-change notifications. It **discovers addresses** rather than storing the candidates for business calls. The [service driver](selection.md) maintains and selects those candidates; [metadata](metadata.md) handles Java method definitions, and [transport](transport.md) sends requests.
+Registry discovery looks up Provider addresses for a Java interface. It reads interface-level ZooKeeper `providers` nodes, Nacos Naming instances, or classic interface-level etcd Provider keys, converts them into endpoints for its caller, and receives address-change notifications. It **discovers addresses** rather than storing the candidates for business calls. The [service driver](selection.md) maintains and selects those candidates; [metadata](metadata.md) handles Java method definitions, and [transport](transport.md) sends requests.
 
 ## Lookup and handoff
 
@@ -16,6 +16,7 @@ Before reading Java method definitions, metadata may also find Providers through
 | --- | --- | --- |
 | ZooKeeper | `ZooKeeperProviderRegistry` reads `dubbo://` and `tri://` children under the interface's `providers` path and normalizes endpoints. It accepts hosts that parse as IP addresses and does not perform DNS resolution. | A shared adapter watcher converts one-shot children watches into service-level snapshot invalidations. Empty provider directories are watched too; an existence watch on the `providers` path observes its creation even when the directory is missing, without listing the parent interface node. |
 | Nacos Naming | `NacosProviderRegistry` queries instances by interface and group, using only healthy, enabled instances. | `MyNacos` Naming subscriptions emit the same service-level invalidation notification. |
+| etcd v3 Gateway | `EtcdProviderRegistry` reads the classic `/providers/` prefix, accepts one encoded Provider URL per key, and watches from the snapshot revision plus one. | The HTTP/JSON Watch stream emits service-level invalidations. A later snapshot reuses the active Watch. |
 
 An empty snapshot, temporary unavailability, invalid requests, and authorization failures have distinct states. ZooKeeper children filtered out as unusable produce an empty endpoint snapshot; URLs with missing or zero ports are ignored individually so malformed registrations cannot invalidate healthy siblings; SDK/connection failures are not represented as empty results. ZooKeeper path validation and SDK `ArgumentException`/`BadArguments`, and Nacos invalid-parameter responses map to invalid request; invalid composed ZooKeeper paths are rejected before registering routes or making reads; ZooKeeper `NoAuth`/`AuthFailed` and Nacos `NO_RIGHT` responses map to permission denied.
 
@@ -64,6 +65,7 @@ ZooKeeper routing and pending watch-recovery records are released when a service
 | --- | --- |
 | [`DubboClient.cs`](../../../Clients/DubboClient.cs) | Coordinates discovery for calls and metadata, result handoff, driver/metadata refresh and lifecycle. |
 | [`ProviderDiscovery.cs`](../../../Registry/ProviderDiscovery.cs) | Backend-neutral snapshot coordination, in-flight coalescing and handoff after changes. |
+| [`EtcdProviderRegistry.cs`](../../../Registry/EtcdProviderRegistry.cs) | Classic etcd Gateway range snapshots, revision Watches, recovery and subscription lifetime. |
 | [`ProviderRegistryAdapter.cs`](../../../Registry/ProviderRegistryAdapter.cs) | ZooKeeper/Nacos lookup, snapshot normalization, invalidation notifications and subscription lifetime. |
 | [`DubboClientZookeeperWatcher.cs`](../../../Clients/DubboClientZookeeperWatcher.cs) | ZooKeeper disconnect, recovery and session-expiration handling. |
 | [`MyZookeeper.cs`](../../../Registry/MyZookeeper.cs) / [`MyNacos.cs`](../../../Registry/MyNacos.cs) | Registry SDK queries, connection retries, and Nacos Naming notifications. |
